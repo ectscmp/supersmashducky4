@@ -6,7 +6,12 @@ import { CONTROL_LABELS, DEFAULT_CONTROLS } from '../config.js';
 export function createControlSettings({ runtime, querySelector, querySelectorAll, emptyInput, sendInput, setInputState, escapeHtml }) {
   const gamepadActions = emptyInput();
   const previousGamepadButtons = new Map();
-  const GAMEPAD_DEADZONE = 0.35;
+  const GAMEPAD_DEADZONE = 0.2;
+  const GAMEPAD_CONTROL_LABELS = {
+    left: 'Left stick / D-pad ←', right: 'Left stick / D-pad →',
+    up: 'Left stick / D-pad ↑', down: 'Left stick / D-pad ↓',
+    jump: 'A', attack: 'X', smash: 'Y', special: 'B', dropItem: 'RB', shield: 'LB',
+  };
 
   function getConnectedGamepads() {
     return Array.from(navigator.getGamepads?.() || []).filter((gamepad) => gamepad?.connected);
@@ -26,8 +31,15 @@ export function createControlSettings({ runtime, querySelector, querySelectorAll
   }
 
   function readGamepadInput(gamepad) {
-    const horizontalAxis = gamepad.axes[0] || 0;
-    const verticalAxis = gamepad.axes[1] || 0;
+    const primaryHorizontalAxis = gamepad.axes[0] || 0;
+    const primaryVerticalAxis = gamepad.axes[1] || 0;
+    const secondaryHorizontalAxis = gamepad.axes[2] || 0;
+    const secondaryVerticalAxis = gamepad.axes[3] || 0;
+    const useSecondaryAxes = gamepad.mapping !== 'standard'
+      && Math.max(Math.abs(secondaryHorizontalAxis), Math.abs(secondaryVerticalAxis))
+      > Math.max(Math.abs(primaryHorizontalAxis), Math.abs(primaryVerticalAxis));
+    const horizontalAxis = useSecondaryAxes ? secondaryHorizontalAxis : primaryHorizontalAxis;
+    const verticalAxis = useSecondaryAxes ? secondaryVerticalAxis : primaryVerticalAxis;
     const dpadHorizontalAxis = gamepad.axes[6] || 0;
     const dpadVerticalAxis = gamepad.axes[7] || 0;
     const standardInput = {
@@ -46,7 +58,7 @@ export function createControlSettings({ runtime, querySelector, querySelectorAll
       const binding = runtime.controlBindings[action];
       if (!binding.startsWith('GamepadButton')) return [action, isPressed];
       const buttonIndex = Number(binding.slice('GamepadButton'.length));
-      return [action, isGamepadButtonPressed(gamepad, buttonIndex)];
+      return [action, isPressed || isGamepadButtonPressed(gamepad, buttonIndex)];
     }));
   }
 
@@ -128,12 +140,16 @@ export function createControlSettings({ runtime, querySelector, querySelectorAll
       <div class="control-row">
         <span>${label}</span>
         <kbd class="control-key">${escapeHtml(formatKeyLabel(runtime.controlBindings[action]))}</kbd>
+        <kbd class="control-key controller-control">${escapeHtml(GAMEPAD_CONTROL_LABELS[action])}</kbd>
         <button class="icon-btn" type="button" data-remap-action="${action}">
           ${runtime.remappingAction === action ? 'Press a key…' : 'Remap'}
         </button>
       </div>
     `).join('');
-    querySelector('#controlRows').innerHTML = rows;
+    querySelector('#controlRows').innerHTML = `
+      <div class="control-row control-row-heading" aria-hidden="true">
+        <span>Action</span><span>Keyboard</span><span>Controller</span><span></span>
+      </div>${rows}`;
     renderControlHints();
   }
 

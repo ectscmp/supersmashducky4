@@ -54,6 +54,7 @@ function createFighter(player, index, playerCount, stageLayout, options) {
     isaacSlowTimer: 0,
     ledgeGrabbed: false,
     ledgeSide: 0,
+    ledgeHangTimer: 0,
     ledgeRegrabCooldown: 0,
     attackHeld: false,
     smashHeld: false,
@@ -77,6 +78,8 @@ function createFighter(player, index, playerCount, stageLayout, options) {
     trainingDummy: !!player.trainingDummy,
     damageDealt: 0,
     damageTaken: 0,
+    hitsLanded: 0,
+    hitsTaken: 0,
     kos: 0,
     falls: 0,
   };
@@ -197,6 +200,8 @@ function applyHit(attacker,target,power,special=false,vertical='',sourceY=attack
   const healthDamage = addDamage(target, damageAfterOvershield);
   target.damageTaken = addFiniteTotal(target.damageTaken, healthDamage);
   attacker.damageDealt = addFiniteTotal(attacker.damageDealt, healthDamage);
+  attacker.hitsLanded = (attacker.hitsLanded || 0) + 1;
+  target.hitsTaken = (target.hitsTaken || 0) + 1;
   target.lastAttackerId = attacker.id;
   target.lastHitAt = runtime.game.elapsedTime;
   runtime.pendingGameEvents.push({ type: 'hit' });
@@ -341,6 +346,7 @@ function updateCinematic(deltaTime) {
     const originY = owner.y - 10;
     const directionX = cutscene.facing * runtime.game.stageLayout.width;
     const beamLength = Math.abs(directionX);
+    let closestHitDistance = Infinity;
 
     for (const target of runtime.game.entities) {
       if (target.id === owner.id || target.eliminated || target.respawn > 0 || target.invuln > 0) continue;
@@ -350,6 +356,11 @@ function updateCinematic(deltaTime) {
       const distanceFromBeam = Math.abs(relativeY);
       if (distanceAlongBeam < 0 || distanceAlongBeam > beamLength + 35 || distanceFromBeam > 82) continue;
       if (target.ledgeGrabbed && originY < target.y) continue;
+      if (distanceAlongBeam < closestHitDistance) {
+        closestHitDistance = distanceAlongBeam;
+        cutscene.impactX = target.x;
+        cutscene.impactY = target.y - 10;
+      }
 
       const resistance = 1 - Math.min(0.35, normalizeFighterStat(target.stats.health) * 0.02);
       const finalSmashDamage = 52 + Math.min(24, normalizeFighterStat(owner.stats.strength) * 0.8);
@@ -411,7 +422,7 @@ function updateItems(deltaTime) {
   if (game.matchOptions?.itemFrequency === 'off' || !Number.isFinite(game.matchOptions?.itemSpawnDelay)) return;
   game.itemSpawnIn -= deltaTime;
   if (game.itemSpawnIn <= 0 && game.items.length < ITEMS.maxActive) {
-    const itemTypes = ['blaster', 'bomb', 'banana', 'star', 'heart', 'shield', 'isaac', 'spring', 'gust'];
+    const itemTypes = ['blaster', 'bomb', 'banana', 'sword', 'star', 'heart', 'shield', 'isaac', 'spring', 'gust'];
     const type = itemTypes[Math.floor(Math.random() * itemTypes.length)];
     game.items.push({ type, x: stage.width * (0.12 + Math.random() * 0.76), y: 105, vy: 0, life: ITEMS.lifetime });
     game.itemSpawnIn = game.matchOptions?.itemSpawnDelay ?? ITEMS.spawnDelay;
@@ -433,8 +444,9 @@ function collectItem(fighter, item) {
   const itemIndex = runtime.game.items.indexOf(item);
   if (item.type === 'blaster') fighter.weapon = { type: 'blaster', ammo: item.ammo || ITEMS.gunAmmo };
   if (item.type === 'star') fighter.invuln = Math.max(fighter.invuln, ITEMS.starInvulnerability);
-  if (['bomb', 'banana', 'isaac', 'spring'].includes(item.type)) {
-    fighter.weapon = { type: item.type, ammo: item.ammo || 1 };
+  if (['bomb', 'banana', 'sword', 'isaac', 'spring'].includes(item.type)) {
+    const defaultAmmo = item.type === 'sword' ? ITEMS.swordDurability : 1;
+    fighter.weapon = { type: item.type, ammo: item.ammo || defaultAmmo };
   }
   if (item.type === 'gust') fighter.gustBoostTimer = ITEMS.gustBoostDuration;
   if (item.type === 'heart') fighter.damage = Math.max(0, (Number.isFinite(fighter.damage) ? fighter.damage : 0) - ITEMS.heartHealing);
@@ -447,6 +459,7 @@ function collectItem(fighter, item) {
     heart: '#ff6b87',
     shield: '#83dcff',
     banana: '#ffe45b',
+    sword: '#b7f5ff',
     isaac: '#ef7946',
     spring: '#6be18b',
     gust: '#8de8ff',
@@ -474,6 +487,10 @@ function dropHeldItem(fighter) {
 
 function fireHeldItem(fighter) {
   const weapon = fighter.weapon;
+  if (weapon.type === 'sword') {
+    swingSword(fighter);
+    return;
+  }
   if (weapon.type === 'spring') {
     useSpring(fighter);
     consumeHeldItem(fighter, ITEMS.aimedItemCooldown);
@@ -509,6 +526,14 @@ function fireHeldItem(fighter) {
   weapon.ammo -= 1;
   fighter.weaponCooldown = isBlaster ? ITEMS.gunCooldown : 20;
   if (weapon.ammo <= 0) fighter.weapon = null;
+}
+
+function swingSword(fighter) {
+  startAttack(fighter, 'sword-swing', 22, 3, ITEMS.swordCooldown);
+  fighter.weaponCooldown = ITEMS.swordCooldown;
+  fighter.weapon.ammo -= 1;
+  if (fighter.weapon.ammo <= 0) fighter.weapon = null;
+  runtime.game.shake = Math.max(runtime.game.shake, 3);
 }
 
 function throwIsaacTear(fighter) {
@@ -657,6 +682,7 @@ function updateFighterRespawn(fighter, deltaTime) {
   fighter.groundedPlatformY = null;
   fighter.ledgeGrabbed = false;
   fighter.ledgeSide = 0;
+  fighter.ledgeHangTimer = 0;
   fighter.damage = 0;
   fighter.focus = 0;
   fighter.guard = GUARD.maximum;
@@ -673,7 +699,7 @@ function updateFighterRespawn(fighter, deltaTime) {
   spawnParticles(fighter.x, fighter.y, fighter.color, 18);
 }
 function updateFighterTimers(fighter, deltaTime) {
-  for (const timer of ['invuln', 'attackCooldown', 'specialCooldown', 'hitstun', 'flash', 'comboWindow', 'ledgeRegrabCooldown', 'weaponCooldown', 'dropThroughTimer', 'isaacSlowTimer']) {
+  for (const timer of ['invuln', 'attackCooldown', 'specialCooldown', 'hitstun', 'flash', 'comboWindow', 'ledgeRegrabCooldown', 'ledgeHangTimer', 'weaponCooldown', 'dropThroughTimer', 'isaacSlowTimer']) {
     if (fighter[timer] > 0) fighter[timer] -= deltaTime;
   }
   fighter.gustBoostTimer = Math.max(0, fighter.gustBoostTimer - deltaTime);
@@ -827,6 +853,10 @@ function handleFighterAttacks(fighter, input, pressed, deltaTime) {
   else fighter.attackType = '';
 }
 function resolveFighterAttack(fighter) {
+  if (fighter.attackType === 'sword-swing') {
+    hitWithSword(fighter);
+    return;
+  }
   if (fighter.attackType.startsWith('smash')) {
     hitWithMove(fighter, fighter.attackType, 10, COMBAT.smashRange);
     runtime.game.shake = Math.max(runtime.game.shake, 8);
@@ -837,6 +867,19 @@ function resolveFighterAttack(fighter) {
     return;
   }
   hitWithMove(fighter, fighter.attackType, [0, 4, 5, 7][fighter.comboStep] || 5, COMBAT.jabRange);
+}
+
+function hitWithSword(attacker) {
+  for (const target of runtime.game.entities) {
+    if (target.id === attacker.id || attacker.attackHitIds.includes(target.id)) continue;
+    if (target.eliminated || target.respawn > 0 || target.invuln > 0) continue;
+    const distanceX = (target.x - attacker.x) * attacker.facing;
+    if (distanceX < -COMBAT.targetHalfWidth || distanceX > ITEMS.swordRange) continue;
+    if (Math.abs(target.y - attacker.y) > ITEMS.swordHitHeight) continue;
+    attacker.attackHitIds.push(target.id);
+    applyHit(attacker, target, ITEMS.swordDamage, false, '', attacker.y, ITEMS.weaponStrengthScale * 1.5);
+    spawnParticles(target.x, target.y, '#a9f4ff', 12);
+  }
 }
 function useFighterSpecial(fighter, specialPressed, input) {
   if (!specialPressed || fighter.hitstun > 0) return;
@@ -901,6 +944,7 @@ function advanceFighterPhysics(fighter, deltaTime) {
   const wasGrounded = fighter.grounded;
   fighter.vy += PHYSICS.gravity * deltaTime;
   fighter.x += fighter.vx * deltaTime;
+  collideWithStageWalls(fighter, previousX);
   fighter.y += fighter.vy * deltaTime;
   fighter.grounded = false;
   const stage = runtime.game.stageLayout;
@@ -913,7 +957,7 @@ function advanceFighterPhysics(fighter, deltaTime) {
 }
 function tryGrabLedge(fighter, stage, previousX, previousY) {
   if (fighter.vy < 0 || fighter.hitstun > 0 || fighter.ledgeRegrabCooldown > 0) return;
-  const ledges = stage.platforms.map((platform) => ({
+  const ledges = stage.platforms.filter((platform) => platform.kind !== 'wall').map((platform) => ({
     left: platform.x,
     right: platform.x + platform.w,
     top: platform.y,
@@ -946,6 +990,7 @@ function tryGrabLedge(fighter, stage, previousX, previousY) {
   const side = fighter.x < nearbyLedge.left || cameFromLeft ? -1 : 1;
   fighter.ledgeGrabbed = true;
   fighter.groundedPlatformY = null;
+  fighter.ledgeHangTimer = LEDGE.hangDurationSeconds * TIMING.simulationFramesPerSecond;
   fighter.ledgeSide = side;
   fighter.x = side < 0
     ? nearbyLedge.left - LEDGE.hangOffsetX
@@ -972,6 +1017,10 @@ function isLedgeOccupied(ledge, side) {
   });
 }
 function updateFighterOnLedge(fighter, input, pressed) {
+  if (fighter.ledgeHangTimer <= 0) {
+    dropFighterFromLedge(fighter);
+    return;
+  }
   const side = fighter.ledgeSide;
   fighter.x = Math.round(fighter.x);
   fighter.vx = 0;
@@ -1001,6 +1050,7 @@ function updateFighterOnLedge(fighter, input, pressed) {
 function releaseFighterFromLedge(fighter) {
   fighter.ledgeGrabbed = false;
   fighter.ledgeSide = 0;
+  fighter.ledgeHangTimer = 0;
   fighter.groundedPlatformY = null;
   fighter.ledgeRegrabCooldown = LEDGE.regrabDelay;
   fighter.grounded = false;
@@ -1012,6 +1062,7 @@ function dropFighterFromLedge(fighter) {
   fighter.vy = LEDGE.dropSpeed;
 }
 function landOnPlatform(fighter, platform, previousY, wasGrounded) {
+  if (platform.kind === 'wall') return;
   if (!platform.solid && fighter.dropThroughTimer > 0 && fighter.dropThroughPlatformY === platform.y) return;
   const crossesPlatform = fighter.vy >= 0 && previousY + 38 <= platform.y && fighter.y + 38 >= platform.y;
   const overlapsPlatform = fighter.x > platform.x - 20 && fighter.x < platform.x + platform.w + 20;
@@ -1024,6 +1075,17 @@ function landOnPlatform(fighter, platform, previousY, wasGrounded) {
   fighter.vy = 0;
   fighter.grounded = true;
   fighter.groundedPlatformY = platform.y;
+}
+function collideWithStageWalls(fighter, previousX) {
+  for (const wall of runtime.game.stageLayout.platforms) {
+    if (wall.kind !== 'wall' || fighter.y + 30 <= wall.y || fighter.y - 30 >= wall.y + wall.h) continue;
+    const crossedLeft = previousX + 20 <= wall.x && fighter.x + 20 > wall.x;
+    const crossedRight = previousX - 20 >= wall.x + wall.w && fighter.x - 20 < wall.x + wall.w;
+    if (crossedLeft) fighter.x = wall.x - 20;
+    else if (crossedRight) fighter.x = wall.x + wall.w + 20;
+    else continue;
+    fighter.vx = 0;
+  }
 }
 function landOnMainStage(fighter, previousY, wasGrounded) {
   const stage = runtime.game.stageLayout;

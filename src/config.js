@@ -60,53 +60,22 @@ export const STAGES = [
     ],
   },
   {
-    id: 'green-hill-loop', name: 'Green Hill Loop', tag: 'ROLLING HEIGHTS', width: 1360, floorY: 397.6774193548387, playableLeft: 145, playableRight: 901.1, spawnSpacing: 500,
-    background: 'assets/stages/my-photos/green-hill-loop.png', backgroundMode: 'cover', hidePlatforms: true,
-    sky: ['#2872bf', '#85cff5', '#225345'], top: '#c4ff74',
-    platforms: [
-      { x: 209.7, w: 75.8, y: 285, solid: false },
-      { x: 485.6, w: 191.8, y: 270.3, solid: false },
-      { x: 373.7, w: 174.9, y: 118.6, solid: false },
-      { x: 382.8, w: 111.5, y: 277.4, solid: false },
-      { x: 171.9, w: 216.9, y: 265.2, solid: false },
-      { x: 697.5, w: 223.4, y: 281.8, solid: false },
-    ],
+    id: 'ruined-school', name: 'Ruined School Sky Arena', tag: 'SKY ARENA', width: 1200, floorY: 420,
+    background: 'myPhotos/RuinedTechnicalSchoolSkyArena.png', backgroundMode: 'cover', hidePlatforms: true,
+    sky: ['#34304e', '#877c9b', '#211e35'], top: '#e4c18c',
+    platforms: [{ x: 200, w: 220, y: 300 }, { x: 600, w: 220, y: 300 }],
   },
   {
-    id: 'skyworld-lift', name: 'Skyworld Lift', tag: 'FLOATING GARDENS', width: 1200, floorY: 381.53681436336683, playableLeft: 196.5, playableRight: 766.2, spawnSpacing: 260,
-    background: 'assets/stages/my-photos/skyworld-lift.png', backgroundMode: 'cover', hidePlatforms: true,
-    sky: ['#2162a2', '#b3e9ff', '#1b6a76'], top: '#ffe483',
-    platforms: [
-      { x: 193.4, w: 572.1, y: 421.7, solid: false },
-      { x: 269.6, w: 122.6, y: 317.7, solid: false },
-      { x: 567.1, w: 119.1, y: 312.7, solid: false },
-      { x: 418, w: 130.3, y: 229.3, solid: false },
-    ],
+    id: 'second-classroom', name: 'Second Classroom', tag: 'CLASSROOM CLASH', width: 1200, floorY: 420,
+    background: 'myPhotos/secondClassroom.png', backgroundMode: 'cover', hidePlatforms: true,
+    sky: ['#314153', '#8da2ad', '#202b39'], top: '#f0d891',
+    platforms: [{ x: 220, w: 180, y: 285 }, { x: 520, w: 180, y: 245 }, { x: 800, w: 180, y: 285 }],
   },
   {
-    id: 'dream-tree', name: 'Dream Tree', tag: 'TREE TOPS', width: 1440, floorY: 367.3244781783681, playableLeft: 277.5, playableRight: 664.1, spawnSpacing: 300,
-    background: 'assets/stages/my-photos/dream-tree.png', backgroundMode: 'cover', hidePlatforms: true,
-    sky: ['#1684d2', '#a4e7ff', '#165f88'], top: '#fff08a',
-    platforms: [
-      { x: 19.1, w: 161.8, y: 453.9, solid: false },
-      { x: 756.4, w: 170.9, y: 450.8, solid: false },
-      { x: 692.3, w: 74.5, y: 329.1, solid: false },
-      { x: 179.5, w: 33.5, y: 302.7, solid: false },
-      { x: 213.2, w: 32.6, y: 351.1, solid: false },
-      { x: 665.9, w: 32, y: 380.7, solid: false },
-      { x: 271.5, w: 141.9, y: 321.4, solid: false },
-      { x: 532, w: 143.7, y: 321.4, solid: false },
-    ],
-  },
-  {
-    id: 'rainbow-story', name: 'Rainbow Story', tag: 'COLORFUL CROSSING', width: 1000, floorY: 421.00642398286936, playableLeft: 48.5, playableRight: 906.9, spawnSpacing: 200,
-    background: 'assets/stages/my-photos/rainbow-story.png', backgroundMode: 'cover', hidePlatforms: true,
-    sky: ['#1676cf', '#8ee3ff', '#174f82'], top: '#ffd965',
-    platforms: [
-      { x: 154.1, w: 227.4, y: 311.5, solid: false },
-      { x: 282.5, w: 208.3, y: 215.9, solid: false },
-      { x: 593.1, w: 212, y: 276.5, solid: false },
-    ],
+    id: 'photo-arena', name: 'Photo Arena', tag: 'YOUR SNAPSHOT', width: 1200, floorY: 420,
+    background: 'myPhotos/image.png', backgroundMode: 'cover', hidePlatforms: true,
+    sky: ['#273f57', '#8ab9c6', '#192b3b'], top: '#f3d780',
+    platforms: [{ x: 250, w: 200, y: 300 }, { x: 650, w: 200, y: 300 }],
   },
 ];
 
@@ -157,6 +126,8 @@ export function getStageLayout(stageId) {
       w: platform.w * horizontalScale,
       y: platform.y * verticalScale,
       solid: !!platform.solid,
+      kind: platform.kind === 'wall' ? 'wall' : 'platform',
+      h: (platform.h ?? 17) * verticalScale,
     })),
   };
   stageLayoutCache.set(stageId, layout);
@@ -165,7 +136,7 @@ export function getStageLayout(stageId) {
 export function setStagePlatforms(stageId, platforms) {
   const stage = STAGES.find((candidate) => candidate.id === stageId);
   if (!stage) return;
-  stage.platforms = platforms.map(({ x, w, y, solid }) => ({ x, w, y, solid: !!solid }));
+  stage.platforms = platforms.map(({ x, w, y, solid, kind, h }) => ({ x, w, y, solid: !!solid, kind, h }));
   stageLayoutCache.delete(stageId);
 }
 export function setStageGround(stageId, ground) {
@@ -245,6 +216,11 @@ export const ITEMS = {
   bulletSpeed: 12,
   bombDamage: 10,
   bananaDamage: 5,
+  swordDamage: 13,
+  swordDurability: 5,
+  swordCooldown: 28,
+  swordRange: 92,
+  swordHitHeight: 74,
   isaacTrapDamage: 4,
   isaacPuddleRadius: 58,
   isaacTrapDuration: 180,
@@ -298,6 +274,13 @@ export const VFX = {
   guardBlockShake: 4,
   smashBallRainbowRadius: 19,
   smashBallRainbowRotationMs: 900,
+  finalSmashChargeRadius: 72,
+  finalSmashChargeRings: 3,
+  finalSmashBeamWidth: 34,
+  finalSmashBlastRadius: 112,
+  finalSmashShockwaveRadius: 310,
+  finalSmashBurstRays: 18,
+  finalSmashScreenFlash: 0.82,
 };
 export const SPECIAL = {
   focusGain: 4,
@@ -338,6 +321,7 @@ export const LEDGE = {
   recoverySpeed: -10.5,
   recoveryInwardSpeed: 4.1,
   releaseInvulnerability: 16,
+  hangDurationSeconds: 10,
 };
 export const PLATFORM_DROP = {
   duration: 18,

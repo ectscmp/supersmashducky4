@@ -61,6 +61,7 @@ let pendingGameEvents = [];
 let pendingNetworkEvents = [];
 let matchResultRendered = false;
 let gameFrame = 0;
+let lastFinalSmashOwnerId = null;
 let lastInputSend = 0;
 let lastSnapshotSend = 0;
 let lastHudRender = 0;
@@ -509,16 +510,6 @@ function snapshotGame() {
     }
 }
   
-function renderUltimateCutscene() {
-    const panel=querySelector('#ultimateCutscene'),cut=game.cinematic;if(!cut) {
-      panel.hidden=true;delete panel.dataset.owner;return
-    }
-    panel.hidden=false;panel.dataset.phase=cut.phase||'intro';panel.dataset.facing=(cut.facing||1)<0?'left':'right';const fighter=game.entities.find(e=>e.id===cut.ownerId),duck=ducks.find(d=>d.id===fighter?.duckId),facing=cut.facing||1;panel.style.setProperty('--focus-x',facing>0?'88%':'12%');panel.style.setProperty('--focus-y','50%');panel.style.setProperty('--beam-angle',facing>0?'0deg':'180deg');panel.style.setProperty('--beam-length','110%');if(panel.dataset.owner!==cut.ownerId) {
-      panel.dataset.owner=cut.ownerId;querySelector('#ultimateSprite').innerHTML=duck?getDuckGraphic(duck):'';querySelector('#ultimateName').textContent=duck?duck.name.toUpperCase()+"'S FINAL SMASH":'FINAL SMASH'
-    }
-    querySelector('#ultimateCaption').textContent=cut.phase==='intro'?'The arena falls silent. Face your rival.':cut.phase==='reveal'?'FORWARD! Unleash the flock!':cut.phase==='impact'?'FULL POWER. NO ESCAPE.':'A shockwave tears across the arena.'
-  }
-  
 function applySnapshot(s, networkEvents = []) {
   if (!s) return;
   for (const event of networkEvents) {
@@ -587,7 +578,6 @@ function applySnapshot(s, networkEvents = []) {
     else querySelector('#battleStatus').textContent = isSpectator ? 'Watching the battle' : 'Fight!';
   }
   setActiveScreen('game');
-  renderUltimateCutscene();
   querySelector('#smashWarning').hidden = !game.smashBall;
   renderBattleHud();
 }
@@ -601,8 +591,9 @@ function renderBattleHud() {
     const hp = Math.max(0, 100 - Math.min(100, damage));
     const focus = Number.isFinite(fighter.focus) ? Math.max(0, Math.min(100, fighter.focus)) : 0;
     const bar = stamina ? 100 - hp : Math.min(100, damage);
-    const itemNames = { blaster: 'Blaster · 6 shots', bomb: 'Bomb · attack to throw', banana: 'Banana · attack to throw', isaac: 'Isaac · throw to make a slow puddle', spring: 'Spring boost · attack to launch' };
-    const itemInfo = fighter.weapon ? `<div class="item-equipped">${itemNames[fighter.weapon.type] || 'Item · attack to use'} (${fighter.weapon.ammo})</div>` : '';
+    const itemNames = { blaster: 'Blaster', bomb: 'Bomb · attack to throw', banana: 'Banana · attack to throw', sword: 'Sword', isaac: 'Isaac · throw to make a slow puddle', spring: 'Spring boost · attack to launch' };
+    const weaponUsage = fighter.weapon?.type === 'blaster' ? 'shots' : fighter.weapon?.type === 'sword' ? 'swings' : 'uses';
+    const itemInfo = fighter.weapon ? `<div class="item-equipped">${itemNames[fighter.weapon.type] || 'Item · attack to use'} (${fighter.weapon.ammo} ${weaponUsage})</div>` : '';
     const stocks = stamina ? '' : `<div class="stock-dots">${Array.from({ length: fighter.maxStocks || 3 }, (_, index) => `<i class="${index >= fighter.stocks ? 'lost' : ''}"></i>`).join('')}</div>`;
     const meterLabel = stamina ? `${Math.ceil(hp)} HP` : `${Math.round(damage)}%`;
     const mainMeter = stamina
@@ -677,7 +668,7 @@ function getStageDefinition(stageId) {
   const layout = getStageLayout(stageId);
   return {
     id: stage.id,
-    platforms: stage.platforms.map((platform) => ({ x: platform.x, w: platform.w, y: platform.y, solid: !!platform.solid })),
+    platforms: stage.platforms.map((platform) => ({ x: platform.x, w: platform.w, y: platform.y, h: platform.h ?? 17, kind: platform.kind === 'wall' ? 'wall' : 'platform', solid: !!platform.solid })),
     floorY: layout.floorY,
     blastY: layout.blastY,
     playableLeft: layout.playableLeft * ARENA.width / layout.width,
@@ -693,7 +684,7 @@ function applyStageDefinition(definition) {
     definition.floorY,
     definition.playableLeft,
     definition.playableRight,
-    ...definition.platforms.flatMap((platform) => [platform.x, platform.w, platform.y]),
+    ...definition.platforms.flatMap((platform) => [platform.x, platform.w, platform.y, ...(platform.h == null ? [] : [platform.h])]),
   ];
   if (definition.blastY != null) numericValues.push(definition.blastY);
   if (!numericValues.every(Number.isFinite)) return;
@@ -702,7 +693,8 @@ function applyStageDefinition(definition) {
       || definition.playableLeft >= definition.playableRight) return;
   if (definition.platforms.some((platform) => platform.x < 0 || platform.w < 1
       || platform.x + platform.w > ARENA.width || platform.y < -100 || platform.y > 800)) return;
-  setStagePlatforms(definition.id, definition.platforms);
+  if (definition.platforms.some((platform) => platform.kind === 'wall' && (platform.h < 1 || platform.y + platform.h > 900))) return;
+  setStagePlatforms(definition.id, definition.platforms.map((platform) => ({ ...platform, h: platform.h ?? 17 })));
   setStageGround(definition.id, {
     floorY: definition.floorY,
     blastY: definition.blastY,
@@ -757,13 +749,31 @@ function renderMatchResult() {
   captureReplayFrame(true);
   const winner = game.entities.find((fighter) => fighter.id === game.winnerId);
   const rankedFighters = [...game.entities].sort((left, right) => (
-    right.kos - left.kos || right.damageDealt - left.damageDealt || left.falls - right.falls
+    Number(right.id === game.winnerId) - Number(left.id === game.winnerId)
+    || right.kos - left.kos || right.damageDealt - left.damageDealt || left.falls - right.falls
   ));
   const resultTitle = game.training ? 'Practice complete' : winner ? `${escapeHtml(winner.name)} wins!` : 'Draw';
-  const standings = rankedFighters.map((fighter, index) => `
-    <div class="recap-row"><b>${index + 1}. ${escapeHtml(fighter.name)}</b>
-      <span>${fighter.kos} KOs · ${fighter.falls} falls · ${Math.round(fighter.damageDealt)} damage dealt</span></div>
-  `).join('');
+  const standings = rankedFighters.map((fighter, index) => {
+    const sprite = escapeHtml(spriteCache.get(fighter.duckId) || '');
+    const duckName = ducks.find((duck) => duck.id === fighter.duckId)?.name || 'Duck';
+    const isWinner = fighter.id === game.winnerId;
+    const metrics = [
+      ['KOs', fighter.kos],
+      ['Falls', fighter.falls],
+      ['Hits landed', fighter.hitsLanded || 0],
+      ['Hits received', fighter.hitsTaken || 0],
+      ['Damage dealt', Math.round(fighter.damageDealt)],
+      ['Damage taken', Math.round(fighter.damageTaken)],
+    ].map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('');
+    return `<article class="recap-player-card ${isWinner ? 'winner' : ''}" style="--player-color:${fighter.color}">
+      <header class="recap-player-heading">
+        <img class="recap-player-avatar" src="${sprite}" alt="">
+        <div class="recap-player-name"><span>PLAYER ${fighter.slot}</span><h3>${escapeHtml(fighter.name)}</h3><small>${escapeHtml(duckName)}</small></div>
+        <strong class="recap-player-rank">${isWinner ? 'WINNER' : `#${index + 1}`}</strong>
+      </header>
+      <dl class="recap-player-stats">${metrics}</dl>
+    </article>`;
+  }).join('');
   const highlights = replayEvents
     .filter((event) => event.type === 'ko' || event.type === 'smash-ball-claimed')
     .slice(-5)
@@ -777,7 +787,7 @@ function renderMatchResult() {
   querySelector('#battleResult').innerHTML = `
     <div class="recap-heading">${resultTitle}</div>
     <span>${game.training ? 'Training dummy stats reset whenever it is knocked out.' : 'Match results · run it back or choose new fighters.'}</span>
-    <div class="recap-table">${standings}</div>
+    <div class="recap-cards">${standings}</div>
     <div class="recap-highlights"><b>Highlights</b>${highlights}</div>
     <div class="recap-actions">${controls}<button class="btn btn-dark" data-download-replay ${replayFrames.length ? '' : 'disabled'}>Download replay</button></div>`;
   querySelector('#battleResult').hidden = false;
@@ -849,16 +859,27 @@ function sendGameSnapshotIfDue(now) {
   }
 }
 // Frame orchestration and controls
+function updateFinalSmashAudio() {
+  const ownerId = game.cinematic?.ownerId || null;
+  if (!ownerId) {
+    lastFinalSmashOwnerId = null;
+    return;
+  }
+  if (ownerId === lastFinalSmashOwnerId) return;
+  lastFinalSmashOwnerId = ownerId;
+  audioFeedback.play('final-smash');
+}
+
 function gameLoop() {
   gameFrame = 0;
   const now = performance.now();
   if (!isHost && state.screen === 'game' && now - lastInputSend > TIMING.inputSendIntervalMs) sendInput();
   interpolateRemoteFighters();
   simulation.updateGameSimulation(1);
+  updateFinalSmashAudio();
   if (game.active && !game.finished) captureReplayFrame();
   renderPendingGameEvents();
   renderSmashBallWarning();
-  renderUltimateCutscene();
   renderMatchResult();
   if (game.active) drawBattle();
   if (now - lastHudRender > TIMING.hudRefreshIntervalMs) {

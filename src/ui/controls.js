@@ -22,14 +22,6 @@ export function createControlSettings({ runtime, querySelector, querySelectorAll
     return !!button?.pressed || (button?.value || 0) > 0.5;
   }
 
-  function findActiveGamepad() {
-    const gamepads = getConnectedGamepads();
-    return gamepads.find((gamepad) => (
-      gamepad.buttons.some((button) => button.pressed || button.value > 0.5)
-      || gamepad.axes.some((axis) => Math.abs(axis) > GAMEPAD_DEADZONE)
-    )) || gamepads[0];
-  }
-
   function readGamepadInput(gamepad) {
     const primaryHorizontalAxis = gamepad.axes[0] || 0;
     const primaryVerticalAxis = gamepad.axes[1] || 0;
@@ -56,9 +48,16 @@ export function createControlSettings({ runtime, querySelector, querySelectorAll
     };
     return Object.fromEntries(Object.entries(standardInput).map(([action, isPressed]) => {
       const binding = runtime.controlBindings[action];
-      if (!binding.startsWith('GamepadButton')) return [action, isPressed];
-      const buttonIndex = Number(binding.slice('GamepadButton'.length));
-      return [action, isPressed || isGamepadButtonPressed(gamepad, buttonIndex)];
+      if (binding.startsWith('GamepadButton')) {
+        const buttonIndex = Number(binding.slice('GamepadButton'.length));
+        return [action, isPressed || isGamepadButtonPressed(gamepad, buttonIndex)];
+      }
+      const axisMatch = binding.match(/^GamepadAxis(\d+)([+-])$/);
+      if (!axisMatch) return [action, isPressed];
+      const axisValue = gamepad.axes[Number(axisMatch[1])] || 0;
+      return [action, isPressed || (axisMatch[2] === '+'
+        ? axisValue > GAMEPAD_DEADZONE
+        : axisValue < -GAMEPAD_DEADZONE)];
     }));
   }
 
@@ -72,6 +71,14 @@ export function createControlSettings({ runtime, querySelector, querySelectorAll
         if (!runtime.remappingAction || !isPressed || wasPressed) return;
         assignBinding(`GamepadButton${buttonIndex}`);
       });
+      gamepad.axes.forEach((axisValue, axisIndex) => {
+        const key = `${gamepad.index}:axis:${axisIndex}`;
+        const wasPressed = previousGamepadButtons.get(key) || false;
+        const isPressed = Math.abs(axisValue) > GAMEPAD_DEADZONE;
+        previousGamepadButtons.set(key, isPressed);
+        if (!runtime.remappingAction || !isPressed || wasPressed) return;
+        assignBinding(`GamepadAxis${axisIndex}${axisValue < 0 ? '-' : '+'}`);
+      });
     }
   }
 
@@ -79,8 +86,11 @@ export function createControlSettings({ runtime, querySelector, querySelectorAll
     const gamepads = getConnectedGamepads();
     captureGamepadRemap(gamepads);
     if (runtime.state.screen === 'game' && !runtime.isSpectator && querySelector('#controlsModal').hidden) {
-      const gamepad = findActiveGamepad();
-      const controllerInput = gamepad ? readGamepadInput(gamepad) : emptyInput();
+      const controllerInputs = getConnectedGamepads().map(readGamepadInput);
+      const controllerInput = Object.fromEntries(Object.keys(emptyInput()).map((action) => [
+        action,
+        controllerInputs.some((input) => input[action]),
+      ]));
       const nextInput = Object.fromEntries(Object.keys(controllerInput).map((action) => {
         const binding = runtime.controlBindings[action];
         const otherInputPressed = [...runtime.pressedKeys].some((key) => (
@@ -122,6 +132,11 @@ export function createControlSettings({ runtime, querySelector, querySelectorAll
       MouseForward: 'MOUSE FORWARD',
     };
     if (key.startsWith('GamepadButton')) return `PAD ${Number(key.slice(13)) + 1}`;
+    const axisMatch = key.match(/^GamepadAxis(\d+)([+-])$/);
+    if (axisMatch) {
+      const axisDirection = axisMatch[2] === '+' ? 'RIGHT / DOWN' : 'LEFT / UP';
+      return `STICK ${Number(axisMatch[1]) + 1} ${axisDirection}`;
+    }
     return labels[key] || key.toUpperCase();
   }
 
@@ -140,7 +155,7 @@ export function createControlSettings({ runtime, querySelector, querySelectorAll
       <div class="control-row">
         <span>${label}</span>
         <kbd class="control-key">${escapeHtml(formatKeyLabel(runtime.controlBindings[action]))}</kbd>
-        <kbd class="control-key controller-control">${escapeHtml(GAMEPAD_CONTROL_LABELS[action])}</kbd>
+        <kbd class="control-key controller-control">${escapeHtml(runtime.controlBindings[action].startsWith('Gamepad') ? formatKeyLabel(runtime.controlBindings[action]) : GAMEPAD_CONTROL_LABELS[action])}</kbd>
         <button class="icon-btn" type="button" data-remap-action="${action}">
           ${runtime.remappingAction === action ? 'Press a key…' : 'Remap'}
         </button>
